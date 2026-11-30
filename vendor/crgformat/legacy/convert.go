@@ -189,14 +189,21 @@ func (c *converter) run() error {
 	g := c.g
 	c.gid = g.id
 	rules := g.values("Rule")
-	ov, err := overrides(c.version, rules)
+	rv, ok := rulesVersion(c.version)
+	if !ok {
+		return fmt.Errorf("no rule defaults known for scoreboard version %q", c.version)
+	}
+	if rv != c.version {
+		c.notef("no rule defaults known for %s; used those of %s", c.version, rv)
+	}
+	ov, err := overrides(rv, rules)
 	if err != nil {
 		return err
 	}
-	if c.periodLen, err = parseClock(ruleValue(c.version, rules, "Period.Duration")); err != nil {
+	if c.periodLen, err = parseClock(ruleValue(rv, rules, "Period.Duration")); err != nil {
 		return err
 	}
-	if c.jamLen, err = parseClock(ruleValue(c.version, rules, "Jam.Duration")); err != nil {
+	if c.jamLen, err = parseClock(ruleValue(rv, rules, "Jam.Duration")); err != nil {
 		return err
 	}
 
@@ -223,7 +230,7 @@ func (c *converter) run() error {
 	if u := g.str("LastFileUpdate"); u != "" && u != "Never" {
 		info["importedLastUpdate"] = u // when the Java version last saved this game (local time)
 	}
-	ruleset := m{"base": "WFTDARuleset", "baseVersion": c.version, "overrides": ov}
+	ruleset := m{"base": "WFTDARuleset", "baseVersion": rv, "overrides": ov}
 	if name := g.str("RulesetName"); name != "" {
 		ruleset["name"] = name
 	}
@@ -505,6 +512,11 @@ func (c *converter) emitJam(j *jamInfo, periodID string) {
 			id := tr.str("Id")
 			jc := tr.int("JamClockStart")
 			tripT = max(tripT, j.start+jc)
+			if ended {
+				// The jam clock can run a little ahead of wall time: a
+				// trip started as the jam ended must not come after it.
+				tripT = min(tripT, endT)
+			}
 			if tr.id == "1" {
 				c.trips[id] = j.id + "/" + tid + "/t1"
 			} else {
@@ -524,6 +536,11 @@ func (c *converter) emitJam(j *jamInfo, periodID string) {
 				c.tail = append(c.tail, ev{0, "Annotated", m{"target": m{"kind": "trip", "id": c.trips[id]}, "text": a}})
 			}
 		}
+		// In a running jam, after the trips so far: the star pass can be on any of them.
+		flagT := endT
+		if !ended {
+			flagT = max(endT, tripT)
+		}
 		flags := []struct {
 			name string
 			on   bool
@@ -533,18 +550,18 @@ func (c *converter) emitJam(j *jamInfo, periodID string) {
 		}
 		for _, f := range flags {
 			if f.on {
-				block = append(block, ev{endT, "JamFlagSet", m{"jam": j.id, "team": tid, "flag": f.name, "value": true, "jc": endJC}})
+				block = append(block, ev{flagT, "JamFlagSet", m{"jam": j.id, "team": tid, "flag": f.name, "value": true, "jc": endJC}})
 			}
 		}
 		if tj.bool("StarPass") {
 			if trip, ok := c.trips[tj.str("StarPassTrip")]; ok {
-				block = append(block, ev{endT, "StarPassSet", m{"jam": j.id, "team": tid, "trip": trip, "jc": endJC}})
+				block = append(block, ev{flagT, "StarPassSet", m{"jam": j.id, "team": tid, "trip": trip, "jc": endJC}})
 			} else {
 				c.notef("jam %s team %s: star pass without a known trip", n.str("Number"), tid)
 			}
 		}
 		if off := tj.int("OsOffset"); off != 0 {
-			block = append(block, ev{endT, "OsOffsetSet", m{"jam": j.id, "team": tid, "offset": off, "reason": tj.str("OsOffsetReason")}})
+			block = append(block, ev{flagT, "OsOffsetSet", m{"jam": j.id, "team": tid, "offset": off, "reason": tj.str("OsOffsetReason")}})
 		}
 	}
 	c.flush(block)

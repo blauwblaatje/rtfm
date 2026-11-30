@@ -100,7 +100,7 @@ func TestChampionshipsSite(t *testing.T) {
 		t.Errorf("statsbook: %d %s", r.StatusCode, r.Header.Get("Content-Disposition"))
 	}
 	r, java := get(loc + "/game/1/java.json?" + q)
-	if r.StatusCode != 200 || !strings.Contains(string(java), `"ScoreBoard.Version(release)": "v2025.10"`) {
+	if r.StatusCode != 200 || !strings.Contains(string(java), `"ScoreBoard.Version(release)": "v2027.1"`) {
 		t.Errorf("java: %d", r.StatusCode)
 	}
 	// A bracket game without its teams answers with why.

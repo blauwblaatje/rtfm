@@ -894,6 +894,10 @@ func (b *builder) team(ti int, t *replay.Team, tot *teamTotals) {
 		b.set(sp+"Name", sk.Name)
 		b.set(sp+"RosterNumber", sk.Number)
 		b.set(sp+"Pronouns", sk.Pronouns)
+		if sk.Pronunciation != "" {
+			// Java has it since its dev branch after v2027.1; older versions don't know the key.
+			b.set(sp+"Pronunciation", sk.Pronunciation)
+		}
 		b.set(sp+"Flags", sk.Flags)
 		b.set(sp+"Readonly", false)
 		base := "Bench"

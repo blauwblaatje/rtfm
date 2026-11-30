@@ -2,7 +2,7 @@
 // application (the schedule and the teams' charters) and, optionally, the
 // officials' infopack (the crews), and from those each game as it is before
 // it's played: a statsbook with the IGRF filled in and a game file for the
-// Java CRG scoreboard (v2025.10).
+// Java CRG scoreboard (v2027.1 or newer).
 //
 // The reading is the CRG rewrite's (crgformat): tournament.Read for the
 // application, library.ReadCharter for charters, crews.ReadInfopack for the
@@ -37,8 +37,11 @@ import (
 	"crgformat/tournament"
 )
 
-// JavaVersion is the Java scoreboard version the game files are for.
-const JavaVersion = javaws.Version
+// JavaVersion is the Java scoreboard version the game files are for. The
+// keys are javaws's (v2025.10), which v2027 takes as they are, with the same
+// rules; the skaters' name pronunciation is only read by Java's dev branch
+// after v2027.1, older versions leave it out.
+const JavaVersion = "v2027.1"
 
 // Fetch downloads a Google Sheet as xlsx (FetchSheet, or a test's).
 type Fetch func(url string) ([]byte, error)

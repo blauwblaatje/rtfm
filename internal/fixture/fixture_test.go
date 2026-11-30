@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"crgformat"
@@ -67,6 +68,10 @@ func TestChampionships(t *testing.T) {
 	java, err := JavaGames(sum)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The charters' name pronunciations go along (Java's dev branch reads them).
+	if !strings.Contains(string(java), `.Pronunciation": "`) {
+		t.Error("game 1's CRG file has no skater name pronunciations")
 	}
 	if dir := os.Getenv("RTFM_OUT"); dir != "" {
 		os.WriteFile(filepath.Join(dir, "game1.json"), java, 0o644)

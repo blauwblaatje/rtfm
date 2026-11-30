@@ -9,8 +9,10 @@ makes each game as it is before the first whistle:
   number, tournament, host league, date and start time, both teams with
   their uniform colours and charter rosters, and the officials of the
   game's crew;
-- a **game file for the CRG scoreboard** (Java, v2025.10): Settings, Data
-  Management, Import JSON. One file can hold every game.
+- a **game file for the CRG scoreboard** (Java, v2027.1 or newer): Settings,
+  Data Management, Import JSON. One file can hold every game. It has the
+  skaters' name pronunciation from the charters, which the scoreboard's
+  dev version shows on its roster view; v2027.1 leaves it out.
 
 **Crews** can be edited on the tournament page: every official's position,
 name, pronouns, league affiliation, certification and head mark, and new
@@ -91,7 +93,7 @@ The reading is the CRG Go rewrite's (`../crg-format`, vendored in
 | A list of officials (.xlsx, .csv) | `internal/fixture` | name, league, certification, pronouns; **never a legal-name column** |
 | The game | `prepare` | its first events, as the scoreboard makes them |
 | Statsbook | `statsbook` | a WFTDA blank statsbook with the IGRF filled in |
-| CRG file | `javaws` | the Java scoreboard's keys, version v2025.10 |
+| CRG file | `javaws` | the Java scoreboard's keys, marked v2027.1 (the keys are v2025.10's, which v2027 takes as they are), and the name pronunciation |
 
 Google Sheets links must be shared with "anyone with the link". RTFM
 downloads them as .xlsx (`/export?format=xlsx`) from the server: a browser
@@ -167,7 +169,8 @@ make vendor   # after changing ../crg-format
 
 The tests load the 2026 WFTDA Championships from saved copies: 16 charters,
 23 games, the infopack's crews; the CRG file was checked by importing it
-into a running CRG scoreboard v2025.10.
+into a running CRG scoreboard v2025.10, and on 2026-11-30 into v2027.1 and
+its dev version (with the pronunciation).
 
 ## Licence
 

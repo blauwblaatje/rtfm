@@ -667,7 +667,7 @@ func (s *Site) all(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
 	}
 	readme := fmt.Sprintf("%s\n\nMade by RTFM (Roller derby Tournament Fixture Maker) on %s.\n\n"+
 		"statsbooks/: a WFTDA statsbook per game with the IGRF filled in.\n"+
-		"crg-games-*.json: all %d games for the CRG scoreboard %s: Data Management (Settings), Import JSON.\n",
+		"crg-games-*.json: all %d games for the CRG scoreboard %s or newer: Data Management (Settings), Import JSON.\n",
 		title, time.Now().UTC().Format("2006-01-02 15:04 UTC"), len(sums), fixture.JavaVersion)
 	var benches []string
 	for _, g := range ev.Games() {
