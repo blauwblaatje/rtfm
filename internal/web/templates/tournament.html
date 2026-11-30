@@ -92,6 +92,14 @@
     <div id="crews"></div>
   </details>
   <details id="notesBox"><summary>Notes from reading the sheets</summary><ul id="notes" class="small"></ul></details>
+  <details id="deleteBox">
+    <summary>Delete this tournament</summary>
+    <p class="muted small">Deletes the tournament for everyone, with everything picked and edited in it: this page,
+      the teams' links and the public calendar stop working. Files already downloaded stay as they are. Loading the
+      sanctioning application again starts afresh. Without this, a tournament is deleted {{.Keep}} after it was loaded.</p>
+    <button type="button" id="deleteEvent" class="danger">Delete this tournament</button>
+    <p class="small" id="deleteMsg" role="status"></p>
+  </details>
 </main>
 <footer>RTFM · Roller derby Tournament Fixture Maker</footer>
 <script src="/static/app.js"></script>

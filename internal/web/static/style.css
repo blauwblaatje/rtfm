@@ -37,6 +37,7 @@ input[type=file] { color: var(--ink-2); }
 button, .button { display: inline-block; padding: 7px 14px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); cursor: pointer; text-decoration: none; white-space: nowrap; }
 button.primary, #go { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 button.quiet { background: none; }
+button.danger { background: var(--error); border-color: var(--error); color: var(--bg); font-weight: 600; }
 button:disabled { opacity: 0.6; cursor: progress; }
 .button[aria-disabled=true] { opacity: 0.45; cursor: not-allowed; }
 details { margin: 18px 0; }

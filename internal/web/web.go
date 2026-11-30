@@ -61,9 +61,10 @@ type Site struct {
 	v    *crgformat.Validators
 	tmpl *template.Template
 
-	mu     sync.Mutex
-	events map[string]*fixture.Event
-	links  map[string]string // a team link's or public calendar's token -> its tournament's id
+	mu      sync.Mutex
+	events  map[string]*fixture.Event
+	links   map[string]string // a team link's or public calendar's token -> its tournament's id
+	deleted map[string]bool   // tournaments deleted since the start: a save still under way mustn't bring one back
 
 	saveMu sync.Mutex // tournaments being written to disk
 
@@ -94,7 +95,8 @@ func New(cfg Config) (*Site, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Site{cfg: cfg, v: v, tmpl: tmpl, events: map[string]*fixture.Event{}, links: map[string]string{}}
+	s := &Site{cfg: cfg, v: v, tmpl: tmpl, events: map[string]*fixture.Event{}, links: map[string]string{},
+		deleted: map[string]bool{}}
 	if cfg.Data != "" {
 		if err := os.MkdirAll(cfg.Data, 0o755); err != nil {
 			return nil, err
@@ -165,6 +167,7 @@ func (s *Site) Handler() http.Handler {
 	mux.HandleFunc("PATCH /t/{id}/games/{no}", s.withEvent(s.patchChoice))
 	mux.HandleFunc("PUT /t/{id}/games/{no}/lineups", s.withEvent(s.putLineupMode))
 	mux.HandleFunc("PUT /t/{id}/settings", s.withEvent(s.putSettings))
+	mux.HandleFunc("DELETE /t/{id}", s.withEvent(s.deleteEvent))
 	mux.HandleFunc("DELETE /t/{id}/games", s.withEvent(s.clearChoices))
 	mux.HandleFunc("POST /t/{id}/teams/{no}/link", s.withEvent(s.newLink))
 	mux.HandleFunc("POST /t/{id}/calendar/link", s.withEvent(s.newCalendarLink))
@@ -213,6 +216,13 @@ func (s *Site) logRequests(h http.Handler) http.Handler {
 			if u, err := url.Parse(loc); err == nil {
 				msg += " -> error: " + u.Query().Get("error")
 			}
+		}
+		s.mu.Lock()
+		_, known := s.events[id]
+		s.mu.Unlock()
+		if id != "" && !known {
+			// deleted, or never there: rtfm.log only, so no log of its own comes (back)
+			msg, id = "["+id+"] "+msg, ""
 		}
 		s.logf(id, "%s", msg)
 	})
@@ -378,7 +388,15 @@ func (s *Site) withEvent(f func(http.ResponseWriter, *http.Request, *fixture.Eve
 }
 
 func (s *Site) page(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
-	s.render(w, "tournament.html", map[string]any{"Event": ev, "Java": fixture.JavaVersion})
+	s.render(w, "tournament.html", map[string]any{"Event": ev, "Java": fixture.JavaVersion, "Keep": keepText(s.cfg.Keep)})
+}
+
+// keepText is how long tournaments are kept, as the page says it: "60 days".
+func keepText(d time.Duration) string {
+	if days := int(d.Hours() / 24); days >= 2 {
+		return fmt.Sprintf("%d days", days)
+	}
+	return fmt.Sprintf("%d hours", int(d.Hours()))
 }
 
 // EventView is what the tournament page shows.
@@ -872,8 +890,11 @@ func (s *Site) event(id string) *fixture.Event {
 		return nil
 	}
 	s.mu.Lock()
-	ev := s.events[id]
+	ev, gone := s.events[id], s.deleted[id]
 	s.mu.Unlock()
+	if gone {
+		return nil
+	}
 	if ev == nil && s.cfg.Data != "" {
 		data, err := os.ReadFile(filepath.Join(s.cfg.Data, id+".json"))
 		if err == nil {
@@ -902,6 +923,12 @@ func (s *Site) save(ev *fixture.Event) {
 	}
 	s.saveMu.Lock() // one at a time: the last change is what stays
 	defer s.saveMu.Unlock()
+	s.mu.Lock()
+	gone := s.deleted[ev.ID]
+	s.mu.Unlock()
+	if gone {
+		return
+	}
 	if err := s.writeEvent(ev); err != nil {
 		s.logf(ev.ID, "keeping it on disk: %v", err)
 	}
@@ -932,6 +959,33 @@ func (s *Site) writeEvent(ev *fixture.Event) error {
 		return err
 	}
 	return os.Rename(f.Name(), filepath.Join(s.cfg.Data, ev.ID+".json"))
+}
+
+// deleteEvent forgets a tournament for good, for everyone: its page, team
+// links and public calendar stop working, and its file and log go.
+func (s *Site) deleteEvent(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
+	s.mu.Lock()
+	delete(s.events, ev.ID)
+	s.deleted[ev.ID] = true
+	for token, id := range s.links {
+		if id == ev.ID {
+			delete(s.links, token)
+		}
+	}
+	s.mu.Unlock()
+	if s.cfg.Data != "" {
+		s.saveMu.Lock() // after a save that was under way
+		err := os.Remove(filepath.Join(s.cfg.Data, ev.ID+".json"))
+		s.saveMu.Unlock()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.logf("", "deleting tournament %s: %v", ev.ID, err)
+			http.Error(w, "the tournament's file couldn't be removed", http.StatusInternalServerError)
+			return
+		}
+	}
+	s.cfg.Logs.Remove(ev.ID)
+	s.logf("", "deleted tournament %s %q", ev.ID, ev.T.Name)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Clean forgets tournaments older than Keep, in memory and on disk.

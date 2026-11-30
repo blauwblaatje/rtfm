@@ -277,6 +277,7 @@ let lastData = "";
 let settingsEdited = false;
 async function refresh(polled) {
   const r = await fetch(`/t/${id}/data.json`, { cache: "no-store" });
+  if (r.redirected) { location.href = r.url; return; } // deleted, or kept too long
   if (!r.ok) throw new Error(`the tournament's data: ${r.status}`);
   const text = await r.text();
   if (polled && (text === lastData || busy($("games")))) return;
@@ -519,4 +520,14 @@ fetch(`/t/${id}/data.json`).then((r) => r.json()).then((d) => {
 }).catch((e) => {
   report(e.message, "data.json", 0, 0, e.stack);
   $("games").innerHTML = `<p class="error">Something went wrong showing this tournament: ${esc(e.message)}. It's in the log.</p>`;
+});
+
+$("deleteEvent").addEventListener("click", async () => {
+  if (!confirm(`Delete ${E && E.name || "this tournament"} for everyone? The teams' links and the public calendar stop working too. This can't be undone.`)) return;
+  $("deleteEvent").disabled = true;
+  const r = await fetch(`/t/${id}`, { method: "DELETE" });
+  if (r.ok) { location.href = "/"; return; }
+  $("deleteEvent").disabled = false;
+  $("deleteMsg").textContent = `Deleting didn't work (${r.status}): ${(await r.text()).trim()}`;
+  $("deleteMsg").className = "small error";
 });

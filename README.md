@@ -72,6 +72,12 @@ with a date and no time, all day. Calendars that subscribed keep up by
 themselves (Google every few hours, up to a day: it can't be hurried), and
 for that RTFM has to be reachable from the internet.
 
+**Deleting.** *Delete this tournament*, at the bottom of its page, deletes
+it for everyone at once: the page, the team links and the public calendar
+stop working, and its file and log are removed (the deletion is noted in
+`rtfm.log`). A page still open elsewhere goes to the start page. Without
+it, a tournament goes 60 days after it was loaded (`-keep`).
+
 Under *Line-ups: benches and deadline* the organiser names the two benches
 (default "Pivot line" and "Jam line"; renaming them renames the picks too),
 sets how long before a game its line-ups close (default 2 hours) and the

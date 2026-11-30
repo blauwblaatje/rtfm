@@ -636,3 +636,72 @@ func TestCalendar(t *testing.T) {
 		t.Errorf("the calendar's link in the log")
 	}
 }
+
+// Deleting a tournament: gone for everyone, its links too, its file and log
+// removed, and a save still under way doesn't bring it back.
+func TestDeleteTournament(t *testing.T) {
+	app, err := os.ReadFile(filepath.Join(testData, "sanctioning/2026-wftda-championships.xlsx"))
+	if err != nil {
+		t.Skip("no Championships application")
+	}
+	logDir, data := t.TempDir(), t.TempDir()
+	lg, _ := logs.Open(logDir, nil)
+	site, _ := New(Config{Data: data, Fetch: localSheets, Logs: lg})
+	ts := httptest.NewServer(site.Handler())
+	defer ts.Close()
+	ev, err := fixture.Load(app, nil, localSheets, fixture.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.events[ev.ID] = ev
+	site.linked(ev)
+	site.save(ev)
+	lg.Printf(ev.ID, "loaded")
+	file, logFile := filepath.Join(data, ev.ID+".json"), filepath.Join(logDir, ev.ID+".log")
+	for _, f := range []string{file, logFile} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	team := "/team/" + ev.TeamLinks()[ev.T.Teams[0].No]
+	calendar := "/calendar/" + ev.CalendarToken() + ".ics"
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	status := func(method, path string) int {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, nil)
+		r, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	if c := status("GET", team); c != 200 {
+		t.Fatalf("team link before: %d", c)
+	}
+
+	if c := status("DELETE", "/t/"+ev.ID); c != http.StatusNoContent {
+		t.Fatalf("delete: %d", c)
+	}
+	if c := status("GET", "/t/"+ev.ID); c != http.StatusSeeOther {
+		t.Errorf("page after delete: %d", c)
+	}
+	if c := status("GET", "/t/"+ev.ID+"/data.json"); c != http.StatusSeeOther {
+		t.Errorf("data after delete: %d", c)
+	}
+	if c := status("GET", team); c != http.StatusNotFound {
+		t.Errorf("team link after delete: %d", c)
+	}
+	if c := status("GET", calendar); c != http.StatusNotFound {
+		t.Errorf("calendar after delete: %d", c)
+	}
+	site.save(ev) // a change that was under way
+	for _, f := range []string{file, logFile} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s after delete: %v", filepath.Base(f), err)
+		}
+	}
+	if c := status("DELETE", "/t/"+ev.ID); c != http.StatusSeeOther {
+		t.Errorf("second delete: %d", c)
+	}
+}
