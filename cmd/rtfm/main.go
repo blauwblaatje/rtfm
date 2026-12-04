@@ -20,6 +20,7 @@ import (
 	_ "time/tzdata" // the venues' time zones, also in a container without them
 
 	"rtfm/internal/logs"
+	"rtfm/internal/metrics"
 	"rtfm/internal/web"
 )
 
@@ -32,6 +33,7 @@ func main() {
 	logDir := flag.String("logs", cmp.Or(os.Getenv("RTFM_LOGS"), "logs"), "log folder: rtfm.log, and <id>.log per tournament (RTFM_LOGS)")
 	data := flag.String("data", cmp.Or(os.Getenv("RTFM_DATA"), "data"), "folder to keep loaded tournaments in; -data= keeps them in memory only, gone on a restart (RTFM_DATA)")
 	keep := flag.Duration("keep", envDuration("RTFM_KEEP", 60*24*time.Hour), "how long a loaded tournament is kept (RTFM_KEEP)")
+	metricsAddr := flag.String("metrics", cmp.Or(os.Getenv("RTFM_METRICS"), ":9200"), "address to serve Prometheus metrics on, at /metrics; \"off\" for none (RTFM_METRICS)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	health := flag.Bool("health", false, "check that the rtfm on -addr answers, exit 0 if so (the container's health check)")
 	flag.Parse()
@@ -56,6 +58,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	site.Metrics()
+	metrics.NewGauge("rtfm_build_info", "Always 1, with the version running.", "version").Set(1, version)
+	if *metricsAddr != "off" && *metricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics.Default.Handler())
+		msrv := &http.Server{Addr: *metricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: time.Minute}
+		go func() {
+			if err := msrv.ListenAndServe(); err != nil {
+				lg.Printf("", "metrics on %s: %v", *metricsAddr, err)
+			}
+		}()
+	}
 	srv := &http.Server{Addr: *addr, Handler: site.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 2 * time.Minute, WriteTimeout: 5 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -79,7 +93,7 @@ func main() {
 		srv.Shutdown(shut)
 	}()
 	blanks, _ := filepath.Glob(filepath.Join(*blank, "*.xlsx"))
-	lg.Printf("", "rtfm %s: listening on %s; %d blank statsbooks in %q, tournaments kept in %q, logs in %q", version, *addr, len(blanks), *blank, *data, *logDir)
+	lg.Printf("", "rtfm %s: listening on %s, metrics on %s; %d blank statsbooks in %q, tournaments kept in %q, logs in %q", version, *addr, *metricsAddr, len(blanks), *blank, *data, *logDir)
 	if *data == "" {
 		lg.Printf("", "WARNING: -data is empty: tournaments are kept in memory only, and gone on a restart")
 	}

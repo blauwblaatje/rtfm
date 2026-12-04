@@ -46,6 +46,12 @@ func TestChampionshipsSite(t *testing.T) {
 	}
 	info, _ := os.ReadFile(filepath.Join(testData, "infopacks/champs-2026.xlsx"))
 	logDir := t.TempDir()
+	counted := func() []float64 {
+		return []float64{loads.Get("ok"), sheets.Get("sanctioning", "file", "ok"), sheets.Get("infopack", "file", "ok"),
+			filesMade.Get("statsbook", "ok"), filesMade.Get("java", "ok"), filesMade.Get("java", "error"), filesMade.Get("zip", "ok"),
+			browserErr.Get("organiser"), requests.Get("POST", "/load", "303")}
+	}
+	before := counted()
 	lg, err := logs.Open(logDir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +186,14 @@ func TestChampionshipsSite(t *testing.T) {
 	all, _ := os.ReadFile(filepath.Join(logDir, "rtfm.log"))
 	if !strings.Contains(string(all), "["+id+"] loaded") || !strings.Contains(string(all), "POST /load 303") {
 		t.Errorf("rtfm.log:\n%s", all)
+	}
+	// Counted in the metrics: a load from two files, a statsbook, a java
+	// file, one that couldn't be made, two zips, a browser error.
+	after := counted()
+	for i, want := range []float64{1, 1, 1, 1, 1, 1, 2, 1, 1} {
+		if got := after[i] - before[i]; got != want {
+			t.Errorf("metric %d counted %v times, want %v", i, got, want)
+		}
 	}
 	// Kept: a new site on the same folder still has it.
 	site2, _ := New(Config{Data: site.cfg.Data, Fetch: localSheets})

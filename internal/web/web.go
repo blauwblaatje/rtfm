@@ -82,6 +82,7 @@ func New(cfg Config) (*Site, error) {
 	if cfg.Fetch == nil {
 		cfg.Fetch = fixture.FetchSheet
 	}
+	cfg.Fetch = timedFetch(cfg.Fetch)
 	if cfg.Roster == nil {
 		cfg.Roster = fixture.FetchRoster
 	}
@@ -189,12 +190,16 @@ func (s *Site) Handler() http.Handler {
 func (s *Site) logf(id, format string, args ...any) { s.cfg.Logs.Printf(id, format, args...) }
 
 // logRequests logs every request with its answer and time; a failed one
-// with what it answered, and one about a tournament in its log too.
+// with what it answered, and one about a tournament in its log too; and
+// counts it in the metrics.
 func (s *Site) logRequests(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w, status: http.StatusOK}
 		h.ServeHTTP(rec, r)
+		rt := route(r)
+		requests.Inc(method(r), rt, strconv.Itoa(rec.status))
+		requestTime.Since(start, rt)
 		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") && rec.status < 400 {
 			return
 		}
@@ -268,6 +273,11 @@ func (s *Site) browserLog(w http.ResponseWriter, r *http.Request, id, team strin
 		http.Error(w, "bad log", http.StatusBadRequest)
 		return
 	}
+	if team != "" {
+		browserErr.Inc("team")
+	} else {
+		browserErr.Inc("organiser")
+	}
 	clean := func(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " | ") }
 	page := clean(e.Page)
 	if team != "" {
@@ -308,7 +318,10 @@ func (s *Site) render(w http.ResponseWriter, name string, data any) {
 // Sheets link or an uploaded file, and goes to the tournament's page.
 func (s *Site) load(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+	start := time.Now()
 	fail := func(err error) {
+		loads.Inc("error")
+		loadTime.Since(start)
 		http.Redirect(w, r, "/?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 	}
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
@@ -350,15 +363,28 @@ func (s *Site) load(w http.ResponseWriter, r *http.Request) {
 	s.events[ev.ID] = ev
 	s.mu.Unlock()
 	s.linked(ev)
+	loads.Inc("ok")
+	loadTime.Since(start)
 	s.logf(ev.ID, "loaded %q: %d teams, %d games, %d crews", ev.T.Name, len(ev.Teams), len(ev.T.Games), len(ev.Crews))
 	http.Redirect(w, r, "/t/"+ev.ID, http.StatusSeeOther)
 }
 
 // input is a form's link (field) or file (field+"File"); nil if neither.
-func (s *Site) input(r *http.Request, field string) ([]byte, error) {
+func (s *Site) input(r *http.Request, field string) (data []byte, err error) {
+	source := "link"
+	defer func() {
+		if data != nil || err != nil {
+			sheet := field
+			if field == "sanction" {
+				sheet = "sanctioning"
+			}
+			sheets.Inc(sheet, source, result(err))
+		}
+	}()
 	if f, _, err := r.FormFile(field + "File"); err == nil {
 		defer f.Close()
 		data, err := io.ReadAll(io.LimitReader(f, 32<<20))
+		source = "file"
 		if err != nil {
 			return nil, err
 		}
@@ -368,6 +394,7 @@ func (s *Site) input(r *http.Request, field string) ([]byte, error) {
 			}
 			return data, nil
 		}
+		source = "link" // an empty file: the link counts
 	}
 	link := strings.TrimSpace(r.FormValue(field))
 	if link == "" {
@@ -588,6 +615,7 @@ func (s *Site) gameFile(w http.ResponseWriter, r *http.Request, ev *fixture.Even
 	ch := choice(ev, no, q)
 	sum, err := s.build(ev, no, ch, q.Get("rules"))
 	if err != nil {
+		filesMade.Inc(kindOf(file), "error")
 		s.logf(ev.ID, "game %d %s: can't make it (teams %v, colours %q, crew %q): %v", no, file, ch.Teams, ch.Colors, ch.Crew, err)
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -601,6 +629,7 @@ func (s *Site) gameFile(w http.ResponseWriter, r *http.Request, ev *fixture.Even
 			data, err = fixture.Statsbook(sum, blank)
 		}
 		if err != nil {
+			filesMade.Inc("statsbook", "error")
 			s.logf(ev.ID, "game %d statsbook (%q): %v", no, q.Get("paper"), err)
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
@@ -609,6 +638,7 @@ func (s *Site) gameFile(w http.ResponseWriter, r *http.Request, ev *fixture.Even
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	default:
 		if data, err = fixture.JavaGames(sum); err != nil {
+			filesMade.Inc("java", "error")
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -617,6 +647,7 @@ func (s *Site) gameFile(w http.ResponseWriter, r *http.Request, ev *fixture.Even
 	}
 	s.logf(ev.ID, "game %d: %s (teams %v, colours %q, crew %q, %d skaters, %d officials)", no, name, ch.Teams, ch.Colors, ch.Crew,
 		len(sum.Teams[0].Skaters)+len(sum.Teams[1].Skaters), len(sum.Officials))
+	filesMade.Inc(kindOf(file), "ok")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	w.Write(data)
 }
@@ -667,6 +698,7 @@ func (s *Site) all(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
 		}
 	}
 	if len(sums) == 0 {
+		filesMade.Inc("zip", "error")
 		http.Error(w, "no game "+cmp.Or(label, "here")+" has both teams picked", http.StatusUnprocessableEntity)
 		return
 	}
@@ -708,9 +740,12 @@ func (s *Site) all(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
 	files["README.txt"] = []byte(readme)
 	data, err := fixture.Zip(files)
 	if err != nil {
+		filesMade.Inc("zip", "error")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	filesMade.Inc("zip", "ok")
+	zipGames.Add(float64(len(sums)))
 	s.logf(ev.ID, "all.zip%s: %d games, %d files; left out: %s", strings.TrimSuffix(" ("+label+")", " ()"), len(sums), len(files), cmp.Or(strings.Join(skipped, "; "), "nothing"))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fixture.Slug(title)+".zip"))
@@ -812,7 +847,10 @@ func (s *Site) putCrews(w http.ResponseWriter, r *http.Request, ev *fixture.Even
 func (s *Site) fillFromRoster(w http.ResponseWriter, r *http.Request, ev *fixture.Event) {
 	var roster fixture.Roster
 	var err error
+	source := "wftda"
+	defer func() { rosterFills.Inc(source, result(err)) }()
 	if f, _, ferr := r.FormFile("file"); ferr == nil {
+		source = "wftda_file"
 		defer f.Close()
 		page, rerr := io.ReadAll(io.LimitReader(f, 32<<20))
 		if roster, err = fixture.ParseRoster(page); rerr != nil {
@@ -842,6 +880,7 @@ func (s *Site) fillFromList(w http.ResponseWriter, r *http.Request, ev *fixture.
 	if err == nil {
 		list, err = fixture.ReadOfficialsList(data)
 	}
+	rosterFills.Inc("list", result(err))
 	if err != nil {
 		s.logf(ev.ID, "officials list %q: %v", h.Filename, err)
 		http.Error(w, h.Filename+": "+err.Error(), http.StatusUnprocessableEntity)
@@ -870,9 +909,11 @@ func (s *Site) wftdaRoster(id string) (fixture.Roster, error) {
 	start := time.Now()
 	page, err := s.cfg.Roster()
 	if err != nil {
+		rosterDownloads.Inc("error")
 		return nil, err
 	}
 	roster, err := fixture.ParseRoster(page)
+	rosterDownloads.Inc(result(err))
 	if err != nil {
 		return nil, err
 	}
@@ -930,6 +971,7 @@ func (s *Site) save(ev *fixture.Event) {
 		return
 	}
 	if err := s.writeEvent(ev); err != nil {
+		saveErrors.Inc()
 		s.logf(ev.ID, "keeping it on disk: %v", err)
 	}
 }
@@ -984,6 +1026,7 @@ func (s *Site) deleteEvent(w http.ResponseWriter, r *http.Request, ev *fixture.E
 		}
 	}
 	s.cfg.Logs.Remove(ev.ID)
+	deleted.Inc()
 	s.logf("", "deleted tournament %s %q", ev.ID, ev.T.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -995,6 +1038,9 @@ func (s *Site) Clean() {
 		if time.Since(ev.Loaded) > s.cfg.Keep {
 			delete(s.events, id)
 			s.cfg.Logs.Remove(id)
+			if s.cfg.Data == "" {
+				expired.Inc() // else counted when its file goes, below
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -1004,7 +1050,9 @@ func (s *Site) Clean() {
 	list, _ := filepath.Glob(filepath.Join(s.cfg.Data, "*.json"))
 	for _, f := range list {
 		if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) > s.cfg.Keep {
-			os.Remove(f)
+			if os.Remove(f) == nil {
+				expired.Inc()
+			}
 		}
 	}
 }

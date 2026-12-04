@@ -121,6 +121,7 @@ Settings (flags or environment):
 | `-logs` | `RTFM_LOGS` | `logs` | log folder, see below |
 | `-data` | `RTFM_DATA` | `data` | folder to keep loaded tournaments in, with everything picked and edited, written as it happens (a whole file or the one before, also on a crash); `-data=` keeps them in memory only, gone on a restart |
 | `-keep` | `RTFM_KEEP` | `1440h` | how long a loaded tournament is kept (60 days) |
+| `-metrics` | `RTFM_METRICS` | `:9200` | where to serve Prometheus metrics (`/metrics`); `off` for none |
 
 **Logs.** Everything goes to `logs/rtfm.log` (and standard error); what
 concerns one loaded tournament also to `logs/<id>.log`, the id in its
@@ -129,6 +130,34 @@ took, or the error), the infopack's crews, every download with the teams,
 colours and crew picked, every request that failed with the answer it got,
 and errors the page ran into in the browser. `rtfm.log` moves to
 `rtfm.log.1` at 10 MB; a tournament's log goes when the tournament does.
+
+**Metrics.** Prometheus metrics are on their own port (`:9200/metrics`), so
+an ingress that only routes port 4200 doesn't show them to the world:
+
+| Metric | |
+|---|---|
+| `rtfm_http_requests_total{method,route,code}` | requests; `route` is the pattern that matched (`/t/{id}/crews`), `none` for none; a team link's or calendar's secret never shows |
+| `rtfm_http_request_duration_seconds{route}` | histogram of answer times |
+| `rtfm_tournaments_loaded_total{result}` | tournaments loaded: ok, error |
+| `rtfm_tournament_load_duration_seconds` | histogram of load times, charters included |
+| `rtfm_sheets_total{sheet,source,result}` | sanctioning application and infopack, as link or file, read or not |
+| `rtfm_google_sheets_fetches_total{result}`, `rtfm_google_sheets_fetch_duration_seconds` | Google Sheets downloads (applications, infopacks, charters) |
+| `rtfm_files_made_total{file,result}` | downloads made: statsbook, java, zip |
+| `rtfm_zip_games_total` | games in those zips |
+| `rtfm_lineups_total{result}` | line-ups sent from team pages: ok, refused |
+| `rtfm_crew_fills_total{source,result}`, `rtfm_wftda_roster_downloads_total{result}` | crews filled in from WFTDA's roster (downloaded or a saved page) or a list |
+| `rtfm_tournaments`, `rtfm_tournaments_in_memory` | tournaments on disk, and in memory |
+| `rtfm_tournaments_deleted_total`, `rtfm_tournaments_expired_total` | deleted by organisers, forgotten after `-keep` |
+| `rtfm_save_errors_total` | tournaments that couldn't be written to disk |
+| `rtfm_blank_statsbooks` | blank statsbooks there are (0: statsbook downloads fail) |
+| `rtfm_browser_errors_total{page}` | errors pages reported from the browser: organiser, team |
+| `rtfm_build_info{version}` | always 1 |
+| `go_*`, `process_*` | goroutines, Go memory and GC, CPU time, resident memory, open files |
+
+Worth an alert: `rtfm_google_sheets_fetches_total{result="error"}` going up
+(Google turning RTFM away, or a sheet no longer shared), loads with
+`result="error"`, `rtfm_wftda_roster_downloads_total{result="error"}`, any
+`rtfm_save_errors_total`, `rtfm_blank_statsbooks` at 0, and 5xx codes.
 
 WFTDA's blank statsbooks (A4 and US Letter) are in `blank/`, and built into
 the container image: see [blank/README.md](blank/README.md).

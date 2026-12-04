@@ -11,6 +11,10 @@ spec:
   template:
     metadata:
       labels: {app: rtfm}
+      annotations: # for a Prometheus that scrapes by annotation; the ingress only routes http
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9200"
+        prometheus.io/path: /metrics
     spec:
       securityContext:
         runAsNonRoot: true
@@ -24,11 +28,13 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 4200}
+            - {name: metrics, containerPort: 9200}
           env:
             - {name: RTFM_ADDR, value: ":4200"}
             - {name: RTFM_DATA, value: /data}
             - {name: RTFM_BLANK, value: /blank}
             - {name: RTFM_LOGS, value: /data/logs} # rtfm.log, and <id>.log per tournament
+            - {name: RTFM_METRICS, value: ":9200"} # Prometheus /metrics, not in the service
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}

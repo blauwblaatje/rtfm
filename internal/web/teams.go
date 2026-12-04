@@ -208,11 +208,13 @@ func (s *Site) putLineup(w http.ResponseWriter, r *http.Request, ev *fixture.Eve
 	name := ev.T.TeamByNo(team).Name
 	saved, err := ev.SetLineup(no, team, l)
 	if err != nil {
+		lineups.Inc("refused")
 		s.logf(ev.ID, "team %d %q game %d line-up refused: %v", team, name, no, err)
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
 	s.save(ev)
+	lineups.Inc("ok")
 	s.logf(ev.ID, "team %d %q game %d line-up: %d skaters %v, captain %q, bench %q, colour %q", team, name, no,
 		len(saved.Skaters), saved.Skaters, saved.Captain, saved.Bench, saved.Color)
 	writeJSON(w, saved)
